@@ -196,6 +196,30 @@ def validate_database(connection: sqlite3.Connection) -> None:
                 f"got {value}"
             )
 
+    customer_rollup = connection.execute(
+        """
+        SELECT
+            COALESCE(SUM(frequency), 0) AS orders,
+            ROUND(COALESCE(SUM(monetary), 0), 2) AS revenue
+        FROM v_customer_segments
+        """
+    ).fetchone()
+    if customer_rollup["orders"] != actual["orders"]:
+        raise ValueError(
+            "customer frequency reconciliation failed: expected "
+            f"{actual['orders']}, got {customer_rollup['orders']}"
+        )
+    if not math.isclose(
+        customer_rollup["revenue"],
+        actual["revenue"],
+        rel_tol=0,
+        abs_tol=0.05,
+    ):
+        raise ValueError(
+            "customer monetary reconciliation failed: expected "
+            f"{actual['revenue']}, got {customer_rollup['revenue']}"
+        )
+
     customer_stats = connection.execute(
         """
         SELECT
@@ -369,7 +393,7 @@ def main() -> None:
             print(
                 "Validation passed: SQLite integrity, five required views, "
                 "export column and aggregate-grain contracts, project KPIs, "
-                "cross-view order and "
+                "cross-view and customer-level order and "
                 "revenue totals, RFM domains, segment assignments and segment "
                 "counts match the documented values."
             )
