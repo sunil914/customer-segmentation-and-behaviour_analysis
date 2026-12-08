@@ -315,6 +315,50 @@ def validate_database(connection: sqlite3.Connection) -> None:
             + "\n- ".join(rfm_failures)
         )
 
+    score_reconciliation = connection.execute(
+        """
+        WITH rescored AS (
+            SELECT
+                customer_id,
+                r_score,
+                f_score,
+                m_score,
+                6 - NTILE(5) OVER (
+                    ORDER BY recency_days ASC, customer_id
+                ) AS expected_r_score,
+                NTILE(5) OVER (
+                    ORDER BY frequency ASC, customer_id
+                ) AS expected_f_score,
+                NTILE(5) OVER (
+                    ORDER BY monetary ASC, customer_id
+                ) AS expected_m_score
+            FROM v_customer_segments
+        )
+        SELECT
+            SUM(CASE WHEN r_score != expected_r_score THEN 1 ELSE 0 END)
+                AS r_score_mismatches,
+            SUM(CASE WHEN f_score != expected_f_score THEN 1 ELSE 0 END)
+                AS f_score_mismatches,
+            SUM(CASE WHEN m_score != expected_m_score THEN 1 ELSE 0 END)
+                AS m_score_mismatches
+        FROM rescored
+        """
+    ).fetchone()
+    score_failures = [
+        f"{field}: expected 0, got {score_reconciliation[field]}"
+        for field in (
+            "r_score_mismatches",
+            "f_score_mismatches",
+            "m_score_mismatches",
+        )
+        if score_reconciliation[field] != 0
+    ]
+    if score_failures:
+        raise ValueError(
+            "RFM quintile score reconciliation failed:\n- "
+            + "\n- ".join(score_failures)
+        )
+
     segment_counts = dict(
         connection.execute(
             """
@@ -394,8 +438,9 @@ def main() -> None:
                 "Validation passed: SQLite integrity, five required views, "
                 "export column and aggregate-grain contracts, project KPIs, "
                 "cross-view and customer-level order and "
-                "revenue totals, RFM domains, segment assignments and segment "
-                "counts match the documented values."
+                "revenue totals, RFM domains, independently recomputed "
+                "quintile scores, segment assignments and segment counts "
+                "match the documented values."
             )
             print("No Tableau CSV files were written.")
             return
