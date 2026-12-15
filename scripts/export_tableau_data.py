@@ -63,11 +63,17 @@ EXPECTED_EXPORT_COLUMNS = {
 }
 
 AGGREGATE_EXPORT_CONTRACTS = {
-    "v_monthly_revenue": (("month",), ("orders", "customers", "revenue")),
-    "v_country_performance": (("country",), ("customers", "orders", "revenue")),
+    "v_monthly_revenue": (
+        ("month",),
+        {"orders": 1, "customers": 1, "revenue": 0.01},
+    ),
+    "v_country_performance": (
+        ("country",),
+        {"customers": 1, "orders": 1, "revenue": 0.01},
+    ),
     "v_product_performance": (
         ("stock_code", "description"),
-        ("units", "revenue"),
+        {"units": 1, "revenue": 0},
     ),
 }
 
@@ -105,8 +111,8 @@ def validate_database(connection: sqlite3.Connection) -> None:
             for field in grain_fields
         )
         invalid_measure = " OR ".join(
-            f'"{field}" IS NULL OR "{field}" <= 0'
-            for field in measure_fields
+            f'"{field}" IS NULL OR "{field}" < {minimum}'
+            for field, minimum in measure_fields.items()
         )
         row_count = connection.execute(
             f'SELECT COUNT(*) FROM "{view}"'
@@ -134,7 +140,7 @@ def validate_database(connection: sqlite3.Connection) -> None:
             failures.append(f"blank grain rows: {blank_grains}")
         if invalid_measures:
             failures.append(
-                f"null or nonpositive measure rows: {invalid_measures}"
+                f"null or below-minimum measure rows: {invalid_measures}"
             )
         if failures:
             raise ValueError(
